@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>潅水スケジューラー</title>
+<style>
+body { font-family: sans-serif; padding: 10px; }
+select { font-size:18px; padding:10px; width:100%; margin:6px 0; border-radius:10px; border:1px solid #ccc; }
+button { font-size:20px; padding:14px; width:100%; margin:6px 0; border:none; border-radius:10px; background:#007AFF; color:#fff; }
+button:active { background:#005BBB; }
+.grid { display:grid; grid-template-columns:1fr; gap:10px; }
+.info { margin:10px 0; font-size:18px; }
+.result-box { font-size:22px; padding:10px; border-bottom:1px solid #ccc; }
+.result-time { font-weight:bold; font-size:22px; }
+.result-list { font-size:20px; color:#007AFF; }
+.carry { margin-top:15px; font-size:20px; font-weight:bold; }
+</style>
+</head>
+<body>
+
+<h2>潅水スケジューラー</h2>
+
+<div class="info">合計MJ：<span id="sumMJ">0.00</span></div>
+
+<label>係数（ℓ/MJ）</label>
+<select id="coef"></select>
+
+<label>最大潅水秒数（秒）</label>
+<select id="maxSec"></select>
+
+<label>初回開始の累積日射（MJ）</label>
+<select id="startMJ"></select>
+
+<label>夕方カット（MJ）</label>
+<select id="endMJ"></select>
+
+<h3>日射入力（5〜19時）</h3>
+<div id="inputs" class="grid"></div>
+
+<button onclick="calculate()">計算</button>
+
+<h3>結果</h3>
+<div id="result"></div>
+<div class="carry">繰越秒数：<span id="carrySec">0</span> 秒</div>
+
+<script>
+const FLOW = 239/60;
+
+// 係数
+const coefEl = document.getElementById('coef');
+for(let i=0;i<=600;i+=10){
+  const opt=document.createElement('option');
+  opt.value=i;
+  opt.text=i;
+  if(i===250) opt.selected=true;
+  coefEl.appendChild(opt);
+}
+
+// 最大秒数
+const maxSecEl = document.getElementById('maxSec');
+for(let i=0;i<=200;i+=5){
+  const opt=document.createElement('option');
+  opt.value=i;
+  opt.text=i;
+  if(i===70) opt.selected=true;
+  maxSecEl.appendChild(opt);
+}
+
+// 初回開始MJ
+const startMJEl = document.getElementById('startMJ');
+for(let i=0;i<=10;i+=0.5){
+  const opt=document.createElement('option');
+  opt.value=i;
+  opt.text=i.toFixed(1);
+  if(i===0.5) opt.selected=true;
+  startMJEl.appendChild(opt);
+}
+
+// 夕方カットMJ
+const endMJEl = document.getElementById('endMJ');
+for(let i=0;i<=30;i+=0.5){
+  const opt=document.createElement('option');
+  opt.value=i;
+  opt.text=i.toFixed(1);
+  endMJEl.appendChild(opt);
+}
+
+// 日射入力生成
+const inputs = document.getElementById('inputs');
+for(let i=0;i<15;i++){
+  const hour = 5+i;
+  let options='';
+  for(let v=0; v<=4; v+=0.01){
+    options += `<option value="${v.toFixed(2)}">${v.toFixed(2)}</option>`;
+  }
+
+  inputs.innerHTML += `
+  <div>
+    <div>${hour}時</div>
+    <select id="mj${i}">${options}</select>
+  </div>`;
+}
+
+function roundTo10(min){
+  return Math.round(min/10)*10;
+}
+
+function calculate(){
+  save();
+
+  const coef = parseFloat(document.getElementById('coef').value)||0;
+  const maxSec = parseFloat(document.getElementById('maxSec').value)||0;
+  const startMJ = parseFloat(document.getElementById('startMJ').value)||0;
+  const endMJ = parseFloat(document.getElementById('endMJ').value)||0;
+
+  let carrySec=0;
+  let sumMJ=0;
+
+  for(let i=0;i<15;i++){
+    sumMJ += parseFloat(document.getElementById('mj'+i).value)||0;
+  }
+
+  const endThreshold = sumMJ - endMJ;
+
+  const resultDiv = document.getElementById('result');
+  resultDiv.innerHTML='';
+
+  let cumulativeMJ = 0;
+
+  for(let i=0;i<15;i++){
+    const mj = parseFloat(document.getElementById('mj'+i).value)||0;
+    cumulativeMJ += mj;
+
+    if(cumulativeMJ < startMJ) continue;
+    if(cumulativeMJ > endThreshold) break;
+
+    const totalL = mj * coef;
+    const totalSec = (totalL / FLOW) + carrySec;
+
+    const count = Math.floor(totalSec / maxSec);
+    const used = count * maxSec;
+
+    carrySec = totalSec - used;
+
+    if(count>0){
+      let times=[];
+      const interval = 60 / count;
+
+      for(let j=0;j<count;j++){
+        let min = roundTo10(interval*j);
+        if(min>=60) min=50;
+        const hh = (5+i).toString().padStart(2,'0');
+        const mm = min.toString().padStart(2,'0');
+        times.push(`${hh}:${mm}`);
+      }
+
+      resultDiv.innerHTML += `
+      <div class="result-box">
+        <div class="result-time">${5+i}時</div>
+        <div class="result-list">${times.join(' / ')}</div>
+      </div>`;
+    }
+  }
+
+  document.getElementById('sumMJ').innerText = sumMJ.toFixed(2);
+  document.getElementById('carrySec').innerText = Math.round(carrySec);
+}
+
+function updateSum(){
+  let sum=0;
+  for(let i=0;i<15;i++){
+    sum += parseFloat(document.getElementById('mj'+i).value)||0;
+  }
+  document.getElementById('sumMJ').innerText = sum.toFixed(2);
+}
+
+// 保存
+function save(){
+  const data={};
+  document.querySelectorAll('select').forEach(el=>{
+    data[el.id]=el.value;
+  });
+  localStorage.setItem('data',JSON.stringify(data));
+}
+
+function load(){
+  try{
+    const data = JSON.parse(localStorage.getItem('data')||'{}');
+    document.querySelectorAll('select').forEach(el=>{
+      if(data[el.id] !== undefined) el.value=data[el.id];
+    });
+    updateSum();
+  }catch(e){ console.log('load error', e); }
+}
+
+// イベント
+inputs.addEventListener('change', ()=>{ save(); updateSum(); });
+document.getElementById('coef').addEventListener('change', save);
+document.getElementById('maxSec').addEventListener('change', save);
+document.getElementById('startMJ').addEventListener('change', save);
+document.getElementById('endMJ').addEventListener('change', save);
+
+load();
+
+</script>
+
+</body>
+</html>
